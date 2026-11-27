@@ -1,5 +1,6 @@
 import { voiceNotation, resolveVoiceFilter } from 'abctools/preferences';
-import type { EffectiveChoices, FilterResult, VoiceDescriptor } from 'abctools/preferences';
+import { assembleAbcText } from 'abctools/config-text';
+import type { EffectiveChoices, FileChoices, FilterResult, VoiceDescriptor } from 'abctools/preferences';
 import { captureGridSnapshot, chordGridFromSnapshot, measureBoundaries } from './chordGridModel.js';
 import type { ChordGrid, GridSnapshot } from './chordGridModel.js';
 import { useScoreChordFont } from './chordTypography.js';
@@ -92,7 +93,7 @@ function measureIndex(model: Model): Pick<PreviewPlan, 'measureFor' | 'boundaryF
 }
 export function renderModel(model: Pick<Model, 'tosvg'>, id: string, content: string): void {
     try {
-        model.tosvg(id, content);
+        model.tosvg(id, prepareAbcContent(content));
     } finally {
         // fit2box leaves global state active if a rendering callback throws.
         const fitting = abc2svg.fit2box;
@@ -102,6 +103,14 @@ export function renderModel(model: Pick<Model, 'tosvg'>, id: string, content: st
             fitting.on = 0;
         }
     }
+}
+export function prepareAbcContent(content: string): string {
+    if (!content.includes('%%template') && !content.includes('%%endtemplate') && !content.includes('{{')) return content;
+    const { mergedDirectives, body } = assembleAbcText(content, []);
+    const eol = content.match(/\r\n|\n/)?.[0] ?? '\n';
+    // Literal {{...}} can remain in compiled text; do not add separators again.
+    const reconstructed = mergedDirectives ? `${mergedDirectives}${eol}${body}` : body;
+    return reconstructed === content ? content : `${mergedDirectives}${eol}${eol}${body}`;
 }
 const gridSnapshots = new WeakMap<Model, GridSnapshot[]>();
 const defaultChordFonts = new WeakSet<MusicFont>();
@@ -123,6 +132,7 @@ function stripLayouts(content: string): string {
     return content.replace(/^[ \t]*(?:%%|I:)(?:score|staves)\b[^\r\n]*/gm, line => '%' + ' '.repeat(line.length - 1));
 }
 export function sourceModel(content: string): Model {
+    content = prepareAbcContent(content);
     if (/\[I:(?:score|staves)\b/.test(content)) throw new Error('Inline staff-layout changes are not supported by personal voice projection.');
     // Fitting rewrites the parser input for engraving, not musical performance.
     return parse(stripLayouts(content).replace(/^[ \t]*%%fit2box\b[^\r\n]*/gm, '%'));
@@ -182,8 +192,8 @@ function instrumentInterval(choices: EffectiveChoices, id: string): string | und
     const targets = { C: 'c', Db: 'b', D: '_b', Eb: 'a', E: '_a', F: 'g', Gb: '^f', G: 'f', Ab: 'e', A: '_e', Bb: 'd', B: '_d' };
     return 'c' + octave(targets[notation.instrumentKey ?? 'C'], notation.octaveShift ?? 0);
 }
-function staffLayout(directive: string | undefined, selected: string[], available: string[]): string {
-    if (!directive) return `%%score ${selected.join(' ')}`;
+function staffLayout(directive: string | undefined, selected: string[], available: string[]): { text: string; authoredIds: string[] } {
+    if (!directive) return { text: `%%score ${selected.join(' ')}`, authoredIds: available };
     const match = directive.match(/(?:%%|I:)(score|staves)\s+(.*)/);
     if (!match) throw new Error('A staff layout is missing its voice list.');
     const [, command, parameter] = match;
@@ -214,26 +224,56 @@ function staffLayout(directive: string | undefined, selected: string[], availabl
     if (group || !seen.size) throw new Error('Invalid staff grouping in the source layout.');
     // Personal selections can reveal voices omitted by the authored selector.
     result.push(...selected.filter(id => !seen.has(id)));
-    return `%%${command} ${result.join(' ')}`;
+    return { text: `%%${command} ${result.join(' ')}`, authoredIds: available.filter(id => seen.has(id)) };
 }
-function projected(content: string, model: Model, selections: Selections[], choices: EffectiveChoices, display: boolean): string {
-    const parts = content.split(/(?=^X:)/m);
+function sourceParts(content: string): { part: string; layout?: string; headerEnd?: number }[] {
     let inheritedLayout: string | undefined;
-    let tuneIndex = 0;
-    return parts.map(part => {
+    return content.split(/(?=^X:)/m).map(part => {
         const layouts = [...part.matchAll(/^[ \t]*(?:%%|I:)(?:score|staves)\b[^\r\n]*/gm)];
         if (layouts.length > 1) throw new Error('Changing staff layouts are not yet supported by personal voice projection.');
         if (!part.startsWith('X:')) {
             inheritedLayout = layouts[0]?.[0];
-            return stripLayouts(part);
+            return { part };
         }
+        const headerEnd = part.search(/^K:/m);
+        if (headerEnd < 0) throw new Error('A tune is missing its initial K: field.');
+        if (layouts.some(layout => layout.index > headerEnd)) throw new Error('Staff-layout directives after the initial K: are not yet supported by personal voice projection.');
+        return { part, layout: layouts[0]?.[0] ?? inheritedLayout, headerEnd };
+    });
+}
+export function resolveAuthoredSelections(content: string, fileChoices: FileChoices, model: Model, selections: Selections[]): Selections[] {
+    const inherited = (['display', 'playback'] as const).filter(operation => {
+        const filter = fileChoices[operation];
+        if (!filter) return true;
+        if (filter.selectedVoiceIds !== undefined) return false;
+        if (filter.hideVoicesMatching !== undefined) return !filter.hideVoicesMatching.split(';').some(pattern => pattern.trim());
+        return !filter.voiceIdFilter?.length && !filter.voiceIdRegexFilter?.length;
+    });
+    if (!inherited.length) return selections;
+    const authored = sourceParts(prepareAbcContent(content)).filter(part => part.headerEnd !== undefined).map(({ layout }, index) => {
+        const tune = model.tunes[index];
+        if (!tune) throw new Error('Cannot associate source tune headers with the renderer model.');
+        const available = Array.from(sourceVoices(tune), voice => voice.id);
+        return staffLayout(layout, available, available).authoredIds;
+    });
+    if (authored.length !== selections.length) throw new Error('Cannot associate source tune headers with the renderer model.');
+    return selections.map((selection, index) => {
+        const result = { ...selection };
+        for (const operation of inherited) result[operation] = {
+            ids: authored[index].filter(id => selection[operation].ids.includes(id)),
+            notices: [...selection[operation].notices]
+        };
+        return result;
+    });
+}
+function projected(content: string, model: Model, selections: Selections[], choices: EffectiveChoices, display: boolean): string {
+    let tuneIndex = 0;
+    return sourceParts(content).map(({ part, layout, headerEnd }) => {
+        if (headerEnd === undefined) return stripLayouts(part);
         const tune = model.tunes[tuneIndex];
         const selection = selections[tuneIndex++];
         if (!tune || !selection) throw new Error('Cannot associate source tune headers with the renderer model.');
         const voices = sourceVoices(tune);
-        const headerEnd = part.search(/^K:/m);
-        if (headerEnd < 0) throw new Error('A tune is missing its initial K: field.');
-        if (layouts.some(layout => layout.index > headerEnd)) throw new Error('Staff-layout directives after the initial K: are not yet supported by personal voice projection.');
         const stripped = stripLayouts(part);
         // Imported tunebooks may repeat X:/T:. Preview-local reference numbers
         // identify tunes unambiguously, including after fit2box reparses input.
@@ -247,8 +287,8 @@ function projected(content: string, model: Model, selections: Selections[], choi
         });
         const selected = display && selection.display.ids.length ? selection.display.ids : voices.map(voice => voice.id);
         if (!selected.length) throw new Error('This tune has no source voices.');
-        const layout = staffLayout(layouts[0]?.[0] ?? inheritedLayout, selected, voices.map(voice => voice.id));
-        return `${header}${options.join('\n')}\nV:${current}\n${display ? layout : `%%score ${selected.join(' ')}`}\n${stripped.slice(headerEnd)}`;
+        const score = staffLayout(layout, selected, voices.map(voice => voice.id)).text;
+        return `${header}${options.join('\n')}\nV:${current}\n${display ? score : `%%score ${selected.join(' ')}`}\n${stripped.slice(headerEnd)}`;
     }).join('');
 }
 function symbols(voice: MusicVoice): MusicSymbol[] {
@@ -298,7 +338,9 @@ export async function filterSelections(choices: EffectiveChoices, voiceLists: Vo
     } finally { worker?.terminate(); URL.revokeObjectURL(workerUrl); }
 }
 const canonicalLookups = new WeakMap<Model, { lookup: Map<string, MusicSymbol[]>[]; times: WeakMap<MusicSymbol, number>; transposition: number; measures: Pick<PreviewPlan, 'measureFor' | 'boundaryFor'> }>();
-export function createPlan(content: string, choices: EffectiveChoices, original: Model, selections: Selections[], retainedAudio?: Model): PreviewPlan {
+export function createPlan(content: string, choices: EffectiveChoices, original: Model, selections: Selections[], fileChoices: FileChoices, retainedAudio?: Model): PreviewPlan {
+    content = prepareAbcContent(content);
+    selections = resolveAuthoredSelections(content, fileChoices, original, selections);
     const notationRequested = choices.notation.instrumentKey !== undefined || choices.notation.octaveShift !== undefined || Object.keys(choices.notation.voices ?? {}).length > 0;
     if ((notationRequested || choices.transposition.semitones) && /(?:\b(?:score|sound|shift|transpose|octave)\s*=|^[ \t]*(?:%%|I:)transpose\b)/m.test(content.replace(/^[ \t]*%(?!%)[^\n]*$/gm, ''))) {
         throw new Error('This source already declares pitch/register transforms. Personal transposition requires a confirmed source pitch basis; remove personal notation/transposition settings or use a concert-pitch source.');

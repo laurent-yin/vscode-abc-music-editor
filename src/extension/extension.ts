@@ -172,12 +172,13 @@ async function postAbcToWebview(document: vscode.TextDocument): Promise<void> {
         ]);
         const resourceKey = path.relative(root, document.fileName).split(path.sep).join('/');
         const effective = preferences.resolvePreferences(selectedSnapshot.value, resourceKey);
-        const { mergedDirectives, body } = tools.getEffectiveAbcConfig(root, document.fileName, document.getText());
+        const source = document.getText();
+        const { mergedDirectives, body } = tools.getEffectiveAbcConfig(root, document.fileName, source);
         if (currentRevision !== revision || !panel) return;
         store = selectedStore;
         snapshot = selectedSnapshot;
         panel.title = `ABC Preview: ${path.basename(document.fileName)}`;
-        const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
+        const eol = source.match(/\r\n|\n/)?.[0] ?? '\n';
         const message: RenderMessage = {
             command: 'render', documentId: document.uri.toString(), revision: currentRevision,
             resourceKey, content: `${mergedDirectives}${eol}${eol}${body}`,
@@ -252,7 +253,6 @@ function initializeMusicPreview(context: vscode.ExtensionContext, webviewPanel: 
     panel.webview.options = {
         enableScripts: true,
 		localResourceRoots: [
-			vscode.Uri.file(path.join(context.extensionPath, 'lib')),
 			vscode.Uri.file(path.join(context.extensionPath, 'out', 'lib')),
 			vscode.Uri.file(path.join(context.extensionPath, 'out', 'webview'))
 		]

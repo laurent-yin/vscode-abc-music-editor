@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { resolvePreferences, validateChoices } from 'abctools/preferences';
+import { assembleAbcText } from 'abctools/config-text';
 import { PreferenceStore } from '../out/extension/preferenceStore.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -14,9 +15,11 @@ let revision = 0;
 let snapshot = await store.read();
 let fixture = '%%fit2box * *\n%%pagescale 1\nX:1\nT:Preview fixture\nM:2/4\nL:1/4\nV:lead name="Melody"\nV:low name="Counterpoint"\nK:C\n[V:lead] "C/G" C D | E F |]\n[V:low] C, D, | E, F, |]\n';
 function message() {
+    const { mergedDirectives, body } = assembleAbcText(fixture, []);
+    const eol = fixture.match(/\r\n|\n/)?.[0] ?? '\n';
     return {
         command: 'render', documentId: 'fixture.abc', revision: ++revision,
-        resourceKey: 'fixture.abc', content: fixture,
+        resourceKey: 'fixture.abc', content: `${mergedDirectives}${eol}${eol}${body}`,
         preferences: resolvePreferences(snapshot.value, 'fixture.abc'),
         defaultChoices: resolvePreferences({ version: 1, defaults: snapshot.value.defaults }, 'fixture.abc'),
         fileChoices: snapshot.value.files?.['fixture.abc'] ?? {},
@@ -77,7 +80,7 @@ const server = http.createServer(async (request, response) => {
             response.end(html);
             return;
         }
-        if (!/^\/(?:lib|out)\//.test(url.pathname)) { response.writeHead(404).end(); return; }
+        if (!/^\/out\//.test(url.pathname)) { response.writeHead(404).end(); return; }
         const filename = path.resolve(root, `.${url.pathname}`);
         if (!filename.startsWith(root)) throw new Error('Invalid asset path');
         response.setHeader('Content-Type', /\.m?js$/.test(filename) ? 'text/javascript' : 'application/octet-stream');

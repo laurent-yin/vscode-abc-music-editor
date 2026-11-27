@@ -4,6 +4,37 @@ All notable changes to the "vscode-abc-music-editor" extension will be documente
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [Unreleased]
+
+### Added
+
+- Byte-for-byte compilation parity tests against the installed abctools CLI for
+  preview messages, browser-harness messages and direct template preprocessing.
+  Cover inherited configurations, templates, LF/CRLF, unsaved input and matching
+  compilation errors, excluding only the generated timestamp header.
+- Run build, lint, unit/integration tests and browser regressions automatically
+  on GitHub pushes and pull requests.
+- Gate normal VSCE packaging and publication on the complete `npm test` suite,
+  including compilation parity.
+
+### Fixed
+
+- Apply global voice filters as restrictions on authored score selections;
+  a nonmatching default filter no longer reveals voices omitted by the ABC.
+- Respect authored `%%score`/`%%staves` voice selections by default for display
+  and playback, while preserving independent saved personal overrides.
+- Load abc2svg, its modules, fonts and soundfonts from the prepared `out/lib`
+  distribution in previews and packaged extensions. Apply versioned temporary
+  patches only to build copies, leaving upstream files untouched.
+- Update abc2svg to upstream revision `2ef8159a5e` (2026-11-27), fixing
+  first-measure overlay timing and replacing the temporary build-only patch.
+  This prevents false duration errors and extra filler rest measures.
+- Preprocess templates in direct renderer and browser-harness inputs as well as
+  extension-host inputs. Unused definitions no longer apply MIDI rhythm or
+  program changes; only template calls reach abc2svg, including in recovery mode.
+- Preserve CLI-equivalent separators and leave already compiled text unchanged
+  through renderer preprocessing, including literal template-like text.
+
 ## [0.4.14] - 2026-11-18
 
 ### Added

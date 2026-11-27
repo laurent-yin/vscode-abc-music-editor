@@ -314,7 +314,7 @@ export class PersonalControls {
             defaultChords.type = 'checkbox';
             defaultChords.checked = message.defaultChoices[operation].chords ?? true;
             defaults.append(this.label(operation === 'display' ? 'By default, hide voices matching ' : 'By default, mute voices matching ', pattern));
-            defaults.append(element('small', `Separate patterns with ;. Matches voice IDs and names, ignoring case. * matches any text; ? matches one character. Leave blank to ${operation === 'display' ? 'display' : 'play'} all voices.`));
+            defaults.append(element('small', 'Separate patterns with ;. Matches voice IDs and names, ignoring case. * matches any text; ? matches one character. These defaults only remove voices from the ABC selection; leave blank to keep it (all voices if none).'));
             defaults.append(this.label(operation === 'display' ? 'Display chords by default ' : 'Play chords by default ', defaultChords));
             defaults.append(this.button('Save defaults', () => this.save('defaults', {
                 display: message.defaultChoices.display,

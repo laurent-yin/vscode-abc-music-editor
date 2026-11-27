@@ -22,6 +22,14 @@ try {
     });
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
     const errors = [];
+    const originalAssetRequests = [];
+    const failedAssetRequests = [];
+    page.on('request', request => {
+        if (new URL(request.url()).pathname.startsWith('/lib/')) originalAssetRequests.push(request.url());
+    });
+    page.on('response', response => {
+        if (new URL(response.url()).pathname.startsWith('/out/lib/') && response.status() >= 400) failedAssetRequests.push(response.url());
+    });
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/snd-1.js', async route => {
         const response = await route.fetch();
@@ -29,7 +37,20 @@ try {
             const realAbcPlay = AbcPlay;
             AbcPlay = function(options) {
                 window.testPlaybackCallbacks = options;
-                return realAbcPlay(options);
+                const player = realAbcPlay(options);
+                let play = player.play;
+                Object.defineProperty(player, 'play', {
+                    get() {
+                        return function(first, ...args) {
+                            let note = first;
+                            while (note && (!note.dur || note.istart === undefined)) note = note.ts_next;
+                            window.testPlaybackStart = note?.istart;
+                            return play.call(player, first, ...args);
+                        };
+                    },
+                    set(value) { play = value; }
+                });
+                return player;
             };
         ` });
     });
@@ -37,6 +58,24 @@ try {
     await page.waitForFunction(() => window.testPlaybackCallbacks && document.querySelectorAll('[data-measure-highlight]').length === 2);
     assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem('abcPreviewState'))),
         { documentId: 'fixture.abc' }, 'the webview saves its source for VS Code session restoration');
+    const sheetBeforeTemplates = await page.locator('#sheet').textContent();
+    await page.evaluate(async () => {
+        const current = await (await fetch('/message')).json();
+        const response = await fetch('/fixture', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                content: '%%template unused.rhythm\n%%MIDI gchord fzccfzcz\n%%endtemplate\n'
+                    + '%%template unused.program\n%%MIDI program 73\n%%endtemplate\n' + current.content
+            })
+        });
+        if (!response.ok) throw new Error(await response.text());
+    });
+    await page.reload();
+    await page.waitForFunction(() => window.testPlaybackCallbacks && document.querySelectorAll('[data-measure-highlight]').length === 2);
+    assert.equal(await page.locator('#sheet').textContent(), sheetBeforeTemplates,
+        'browser-harness raw inputs remove unused definitions before personal rendering');
+    assert.equal(await page.locator('#preview-status').isVisible(), false, 'template preprocessing does not require original-sheet recovery');
     const markers = await page.locator('[data-playback-measure]').evaluateAll(nodes => nodes.map(node => ({
         key: node.dataset.playbackMeasure,
         source: Number(node.getAttribute('class').match(/_(\d+)_/)[1])
@@ -279,6 +318,125 @@ try {
                 inputs.map(input => input.value)), ids, 'friendly labels do not change voice selection IDs');
         }
     }
+    for (const overlays of ['C, D, & E, F,', 'C, D, & E, F, & G, A,']) {
+        await page.evaluate(async body => {
+            await fetch('/message', { method: 'POST', body: JSON.stringify({ action: 'file', choices: {
+                display: { selectedVoiceIds: ['lead'] }
+            } }) });
+            const content = `X:1\nT:Hidden overlays\nM:2/4\nL:1/4\nV:lead\nV:low clef=bass\nK:C\n[V:lead] C D |]\n[V:low] ${body} |]\n`;
+            const response = await fetch('/fixture', { method: 'POST', body: JSON.stringify({ content }) });
+            window.postMessage(await response.json(), location.origin);
+        }, overlays);
+        await page.waitForFunction(() => document.getElementById('sheet').textContent.includes('Hidden overlays')
+            && document.getElementById('preview-status').hidden);
+        assert.equal(await page.locator('[data-measure-highlight]').count(), 1, 'hidden overlays do not add a rest measure');
+        assert.equal(await page.locator('#display-toggle').textContent(), 'Display: lead, Chords');
+    }
+    await page.evaluate(async () => {
+        await fetch('/message', { method: 'POST', body: JSON.stringify({ action: 'reset' }) });
+        await fetch('/message', { method: 'POST', body: JSON.stringify({ action: 'defaults', choices: {
+            display: { hideVoicesMatching: 'bass', chords: true },
+            playback: { hideVoicesMatching: '', chords: true }
+        } }) });
+        const content = 'X:1\nT:Authored voice defaults\nM:2/4\nL:1/4\n%%score lead\nV:lead\nV:low clef=bass\nK:C\n[V:lead] C D |]\n[V:low] C, D, & E, F, & G, A, |]\n';
+        const response = await fetch('/fixture', { method: 'POST', body: JSON.stringify({ content }) });
+        window.postMessage(await response.json(), location.origin);
+    });
+    await page.waitForFunction(() => document.getElementById('sheet').textContent.includes('Authored voice defaults')
+        && document.getElementById('preview-status').hidden);
+    for (const operation of ['display', 'playback']) {
+        assert.equal(await page.locator(`#${operation}-toggle`).textContent(), `${operation === 'display' ? 'Display' : 'Playback'}: lead, Chords`);
+        assert.equal(await page.locator(`#${operation}-voices input[value=low]`).isChecked(), false);
+    }
+    assert.deepEqual(await page.evaluate(async () => (await (await fetch('/message')).json()).fileChoices), {},
+        'opening a file does not save the authored defaults as personal overrides');
+    await page.locator('#display-toggle').click();
+    await page.locator('#display-voices input[value=low]').check();
+    await page.waitForFunction(() => document.getElementById('display-toggle').textContent === 'Display: lead, low, Chords');
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById('display-toggle').textContent === 'Display: lead, low, Chords'
+        && document.getElementById('preview-status').hidden);
+    assert.equal(await page.locator('#playback-toggle').textContent(), 'Playback: lead, Chords',
+        'saved display choices do not change the authored playback default');
+    await page.locator('#playback-toggle').click();
+    await page.locator('#playback-voices input[value=low]').check();
+    await page.waitForFunction(() => document.getElementById('playback-toggle').textContent === 'Playback: lead, low, Chords');
+    await page.keyboard.press('Escape');
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById('playback-toggle').textContent === 'Playback: lead, low, Chords'
+        && document.getElementById('preview-status').hidden);
+    await page.evaluate(async () => {
+        const response = await fetch('/message', { method: 'POST', body: JSON.stringify({ action: 'reset' }) });
+        window.postMessage(await response.json(), location.origin);
+    });
+    await page.waitForFunction(() => document.getElementById('display-toggle').textContent === 'Display: lead, Chords'
+        && document.getElementById('playback-toggle').textContent === 'Playback: lead, Chords'
+        && document.getElementById('preview-status').hidden);
+    const tunebook = '%%fit2box * *\nX:1\nT:Same title\nC:Not a title\nM:2/4\nL:1/4\nQ:1/4=90\nK:C\n"C"C D | E F |]\n\n'
+        + 'X:2\nT:Same title\nT:Second subtitle\n%%titlefont Helvetica-Bold 22\nM:2/4\nL:1/4\nQ:1/4=140\nK:C\n"G"G A | B c |]\n';
+    await page.evaluate(async content => {
+        await fetch('/message', { method: 'POST', body: JSON.stringify({ action: 'reset' }) });
+        const response = await fetch('/fixture', { method: 'POST', body: JSON.stringify({ content }) });
+        window.postMessage(await response.json(), location.origin);
+    }, tunebook);
+    await page.waitForFunction(() => document.querySelectorAll('[data-playback-tune]').length === 3);
+    assert.equal(await page.locator('#sheet text').filter({ hasText: 'Not a title' }).getAttribute('role'), null);
+    const firstTitle = page.locator('[data-playback-tune="0"]').first();
+    const secondTitle = page.locator('[data-playback-tune="1"]').first();
+    const secondStart = await page.locator('.abcr[data-playback-measure^="1:"]').first().evaluate(rect =>
+        Number(rect.getAttribute('class').match(/_(\d+)_/)[1]));
+    await page.locator('.abcr[data-playback-measure^="0:"]').first().click();
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await secondTitle.click();
+    assert.equal(await page.locator('#playback-tune').inputValue(), '1', 'duplicate titles still select their own tune');
+    assert.equal(await page.locator('#play-pause-btn').getAttribute('aria-label'), 'Play', 'title selection stops playback without autoplay');
+    assert.equal(await page.locator('#original-tempo').textContent(), 'Original: 140 BPM', 'title selection uses the normal tune-change tempo update');
+    assert.equal(await page.locator('.selected-area').count(), 0, 'title selection clears a passage from another tune');
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.testPlaybackStart), secondStart, 'Play starts the second tune, not the old passage');
+    await firstTitle.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#playback-tune').inputValue(), '0');
+    await page.locator('[data-playback-tune="1"]').last().focus();
+    await page.keyboard.press('Space');
+    assert.equal(await page.locator('#playback-tune').inputValue(), '1', 'subtitles also support keyboard activation');
+    assert.equal(await page.locator('#play-pause-btn').getAttribute('aria-label'), 'Play', 'Space on a title does not trigger playback');
+    await page.locator('#display-toggle').click();
+    await page.locator('#display-voices input[type=checkbox]').first().uncheck();
+    await page.waitForFunction(() => document.querySelectorAll('.chord-grid h2[data-playback-tune]').length === 2);
+    await page.keyboard.press('Escape');
+    await page.locator('.chord-grid h2[data-playback-tune="0"]').click();
+    assert.equal(await page.locator('#playback-tune').inputValue(), '0');
+    await page.locator('.chord-grid h2[data-playback-tune="1"]').click();
+    assert.equal(await page.locator('#playback-tune').inputValue(), '1', 'grid titles select the corresponding tune after a live redraw');
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.testPlaybackStart), secondStart);
+    await page.locator('#stop-btn').click();
+    await page.evaluate(async () => {
+        await fetch('/message', { method: 'POST', body: JSON.stringify({ action: 'reset' }) });
+        const content = '%%titleformat R-Q- T C1\n%%titlespace 0\n%%fit2box * *\n'
+            + 'X:1\nT:Formatted first\nC:Composer only\nM:2/4\nL:1/16\nQ:1/4=40\nR:Choro\nK:D\n"D"z8 | "Em"z8 |]\n\n'
+            + 'X:2\nT:Formatted second\nM:2/4\nL:1/16\nQ:1/4=40\nR:Choro\nK:D\na2f dB2A | "D"z8 | "Em"z8 |]\n';
+        const response = await fetch('/fixture', { method: 'POST', body: JSON.stringify({ content }) });
+        window.postMessage(await response.json(), location.origin);
+    });
+    await page.waitForFunction(() => document.getElementById('sheet').textContent.includes('Formatted second'));
+    assert.equal(await page.locator('[data-playback-tune]').count(), 2, 'custom titleformat titles remain clickable');
+    assert.equal(await page.locator('#sheet [role=button]').filter({ hasText: 'Composer only' }).count(), 0);
+    const formattedSecond = page.getByRole('button', { name: 'Select tune for playback: Formatted second', exact: true });
+    await formattedSecond.hover();
+    assert.equal(await formattedSecond.evaluate(title => getComputedStyle(title).cursor), 'pointer');
+    await formattedSecond.click();
+    assert.equal(await page.locator('#playback-tune').inputValue(), '1');
+    const formattedStart = await page.locator('.abcr[data-playback-measure^="1:"]').first().evaluate(rect =>
+        Number(rect.getAttribute('class').match(/_(\d+)_/)[1]));
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.testPlaybackStart), formattedStart);
+    await page.locator('#stop-btn').click();
+    await page.evaluate(() => new Promise((resolve, reject) => window.abc2svg.loadjs('Scc1t2/0.js', resolve, reject)));
+    assert.deepEqual(originalAssetRequests, [], 'the webview never loads the unpatched source library');
+    assert.deepEqual(failedAssetRequests, [], 'runtime modules, fonts and nested soundfonts are available from out/lib');
     assert.deepEqual(errors, []);
     console.log('Measure backgrounds and score fonts: timing, voices, repeats, pause/stop/end, live redraws, grids, persistent settings and unclipped custom chords passed.');
 } finally {

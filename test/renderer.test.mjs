@@ -8,19 +8,19 @@ import { installVoiceMixer, VoiceMixer } from '../out/webview/playback.js';
 
 const context = vm.createContext({ console });
 for (const filename of ['abc2svg-1.js', 'snd-1.js', 'fit2box-1.js', 'MIDI-1.js']) {
-    vm.runInContext(fs.readFileSync(new URL(`../lib/${filename}`, import.meta.url), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(new URL(`../out/lib/${filename}`, import.meta.url), 'utf8'), context);
 }
 globalThis.abc2svg = context.abc2svg;
 installVoiceMixer(context.abc2svg);
 const fixture = 'X:1\nT:Fixture\nM:2/4\nL:1/4\nV:lead name="Melodia"\nV:low name="Baixaria"\nK:C\n[V:lead] "C/G" C D | E F |]\n[V:low] C, D, | E, F, |]\n';
-function planFor(choices = {}, source = fixture) {
-    const effective = resolvePreferences({ version: 1, files: { 'fixture.abc': choices } }, 'fixture.abc');
+function planFor(choices = {}, source = fixture, defaults = {}) {
+    const effective = resolvePreferences({ version: 1, defaults, files: { 'fixture.abc': choices } }, 'fixture.abc');
     const original = sourceModel(source);
     const selections = inventories(original).map(tune => ({
         display: resolveVoiceFilter(effective.display, tune.voices),
         playback: resolveVoiceFilter(effective.playback, tune.voices)
     }));
-    return createPlan(source, effective, original, selections);
+    return createPlan(source, effective, original, selections, choices);
 }
 function render(plan) {
     let svg = '';
@@ -47,6 +47,65 @@ function notes(voice) {
     for (let symbol = voice.sym; symbol; symbol = symbol.next) if (symbol.notes) result.push(...symbol.notes);
     return result;
 }
+const templateTune = 'X:1\nT:Unused template reproduction\nM:2/4\nL:1/16\nQ:1/4=120\n%%MIDI gchordon\nK:C\n"C"CDEF GzAB | c8 |]\n';
+const template = (name, body) => `%%template ${name}\n${body}\n%%endtemplate\n`;
+function templatePlayback(source) {
+    const model = sourceModel(source);
+    const programs = [];
+    for (const voice of model.tunes[0][1]) {
+        for (let symbol = voice.sym; symbol; symbol = symbol.next) {
+            if (symbol.subtype === 'midiprog') programs.push([voice.id, symbol.time, symbol.instr]);
+        }
+    }
+    return { events: scheduled(planFor({}, source)), programs };
+}
+test('unused rhythm and MIDI program templates do not change playback or engraving', () => {
+    const normalizeFonts = svg => {
+        const ids = new Map();
+        return svg.replace(/\bf\d+\b/g, id => {
+            if (!ids.has(id)) ids.set(id, `f${ids.size}`);
+            return ids.get(id);
+        });
+    };
+    const baseline = templatePlayback(templateTune);
+    const baselineSvg = normalizeFonts(render(planFor({}, templateTune)).svg);
+    const recoverySvg = normalizeFonts(render(originalPlan(templateTune, sourceModel(templateTune))).svg);
+    for (const definition of [
+        template('ritmo.polca', '%%MIDI gchord fzccfzcz'),
+        template('instrument', '%%MIDI program 73'),
+        template('ritmo.polca', '%%MIDI gchord fzccfzcz') + template('instrument', '%%MIDI program 73')
+    ]) {
+        for (const source of [definition + templateTune, templateTune.replace('K:C', definition + 'K:C')]) {
+            assert.deepEqual(templatePlayback(source), baseline);
+            assert.equal(normalizeFonts(render(planFor({}, source)).svg), baselineSvg);
+            const recovery = originalPlan(source, sourceModel(source));
+            assert.equal(normalizeFonts(render(recovery).svg), recoverySvg);
+        }
+    }
+});
+test('only invoked templates apply MIDI rhythm and program changes at their call sites', () => {
+    const definitions = template('active', '%%MIDI gchord fzzz\n%%MIDI program 73')
+        + template('unused', '%%MIDI gchord fzccfzcz\n%%MIDI program 25');
+    const withCall = templateTune.replace('c8', '{{active}} c8');
+    const explicit = templateTune.replace('c8', '[I:MIDI gchord fzzz] [I:MIDI program 73] c8');
+    const actual = templatePlayback(definitions + withCall);
+    assert.deepEqual(actual, templatePlayback(explicit));
+    assert.notDeepEqual(actual.events, templatePlayback(templateTune).events);
+    assert.ok(actual.programs.some(([, time, program]) => time === 768 && program === 73));
+    assert.ok(actual.programs.every(([, , program]) => program !== 25));
+    const standalone = templateTune.replace('K:C', '{{active}}\nK:C');
+    assert.deepEqual(templatePlayback(definitions + standalone),
+        templatePlayback(templateTune.replace('K:C', '%%MIDI gchord fzzz\n%%MIDI program 73\nK:C')));
+});
+test('invalid template input never reaches abc2svg, including direct recovery rendering', () => {
+    let rendered = false;
+    const model = { tosvg() { rendered = true; } };
+    assert.throws(() => renderModel(model, 'invalid', '%%template unused\n%%MIDI program 73\n' + templateTune),
+        /missing %%endtemplate/);
+    assert.throws(() => renderModel(model, 'unknown', templateTune.replace('c8', '{{missing}} c8')),
+        /Unknown template "missing"/);
+    assert.equal(rendered, false);
+});
 test('measure identity spans voices, survives audio preparation and retained redraws, and separates tunes', () => {
     const source = fixture.replace('C D | E F', '{c}C D | E F') + '\n' + fixture.replace('X:1', 'X:2');
     const plan = planFor({}, source);
@@ -68,7 +127,7 @@ test('measure identity spans voices, survives audio preparation and retained red
         context.ToAudio().add(tune[0], tune[1], tune[3]);
     }
     const choices = resolvePreferences({ version: 1 }, 'fixture.abc');
-    const redraw = createPlan(source, choices, sourceModel(source), plan.selections, plan.audio);
+    const redraw = createPlan(source, choices, sourceModel(source), plan.selections, {}, plan.audio);
     for (const [symbol, key] of identities) assert.equal(redraw.measureFor(symbol), key);
     const recovery = originalPlan(fixture, sourceModel(fixture));
     assert.equal(recovery.measureFor(recovery.audio.tunes[0][1][0].sym), '0:0:768');
@@ -149,6 +208,58 @@ test('source discovery precedes authored score selectors; names and all voices s
     const rendered = render(plan);
     assert.ok(rendered.svg.includes('<svg'));
     assert.ok(rendered.models[0].find(voice => voice.id === 'low').sym);
+});
+test('authored score selection is the display and playback default without discarding hidden voices', () => {
+    const source = 'X:1\nT:Authored overlay defaults\nM:2/4\nL:1/4\n%%score lead\nV:lead\nV:low clef=bass\nK:C\n[V:lead] C D |]\n[V:low] C, D, & E, F, & G, A, |]\n';
+    const plan = planFor({}, source);
+    assert.deepEqual(plan.selections[0].display.ids, ['lead']);
+    assert.deepEqual(plan.selections[0].playback.ids, ['lead']);
+    assert.deepEqual(plan.inventories[0].voices.map(voice => voice.id), ['lead', 'low']);
+    const rendered = render(plan);
+    assert.equal(rendered.musicSystems, 1);
+    assert.equal(rendered.models[0].find(voice => voice.id === 'low').sym, undefined);
+    const native = new context.abc2svg.Abc({ errmsg(message) { throw new Error(message); } });
+    renderModel(native, 'native', source);
+    native.tunes = Array.from(native.tunes);
+    const expected = scheduled(originalPlan(source, native), false);
+    assert.deepEqual(expected.map(event => [event.id, event.midi]), [['lead', 60], ['lead', 62]]);
+    for (const live of [false, true]) {
+        assert.deepEqual(scheduled(planFor({}, source), false, live), expected,
+            'MIDI and live WebAudio playback follow the native authored selection');
+    }
+    const overridden = planFor({ display: { selectedVoiceIds: ['lead', 'low'] }, playback: { selectedVoiceIds: ['low'] } }, source);
+    assert.deepEqual(overridden.selections[0].display.ids, ['lead', 'low']);
+    assert.deepEqual(overridden.selections[0].playback.ids, ['low']);
+    assert.ok(render(overridden).models[0].find(voice => voice.id === 'low').sym);
+    const empty = planFor({ display: { selectedVoiceIds: [], chords: false }, playback: { selectedVoiceIds: [], chords: false } }, source);
+    assert.deepEqual(empty.selections[0].display.ids, []);
+    assert.deepEqual(empty.selections[0].playback.ids, []);
+});
+test('global filters cannot reveal omitted voices, but explicit file selections can override them', () => {
+    const source = fixture.replace('K:C', '%%score lead\nK:C');
+    const defaults = { display: { hideVoicesMatching: 'bass' }, playback: { hideVoicesMatching: '' } };
+    const fresh = planFor({}, source, defaults);
+    assert.deepEqual(fresh.selections[0].display.ids, ['lead']);
+    assert.deepEqual(fresh.selections[0].playback.ids, ['lead']);
+    const chordOnlyOverride = planFor({ display: { chords: false } }, source, defaults);
+    assert.deepEqual(chordOnlyOverride.selections[0].display.ids, ['lead']);
+    const explicit = planFor({
+        display: { selectedVoiceIds: ['lead', 'low'] }, playback: { selectedVoiceIds: ['low'] }
+    }, source, { display: { hideVoicesMatching: 'low' }, playback: { hideVoicesMatching: 'low' } });
+    assert.deepEqual(explicit.selections[0].display.ids, ['lead', 'low']);
+    assert.deepEqual(explicit.selections[0].playback.ids, ['low']);
+    assert.ok(render(explicit).models[0].find(voice => voice.id === 'low').sym);
+    assert.deepEqual(scheduled(explicit, false, true).map(event => [event.id, event.midi]),
+        [['low', 48], ['low', 50], ['low', 52], ['low', 53]]);
+});
+test('blank filters inherit authored layouts per tune; nonempty personal defaults constrain them', () => {
+    const source = '%%score lead\n' + fixture + '\n' + fixture.replace('X:1', 'X:2').replace('K:C', 'I:staves low\nK:C');
+    const blank = planFor({ display: { hideVoicesMatching: ' ; ' }, playback: { chords: false } }, source);
+    assert.deepEqual(blank.selections.map(selection => selection.display.ids), [['lead'], ['low']]);
+    assert.deepEqual(blank.selections.map(selection => selection.playback.ids), [['lead'], ['low']]);
+    const constrained = planFor({}, source, { display: { hideVoicesMatching: '*low*' } });
+    assert.deepEqual(constrained.selections.map(selection => selection.display.ids), [['lead'], []]);
+    assert.deepEqual(constrained.selections.map(selection => selection.playback.ids), [['lead'], ['low']]);
 });
 test('all 16 two-voice display/play combinations preserve canonical music and mask notes only', () => {
     const filters = [[], ['lead'], ['low'], ['lead', 'low']];
@@ -377,15 +488,16 @@ test('redraws reuse generated audio and stable symbol mappings, including grace 
     const shifted = [...originalTimes].filter(([symbol, time]) => symbol.time !== time);
     assert.ok(shifted.length, 'the engine mutates engraving-time positions during audio generation');
     for (const selected of [[], ['lead'], ['low'], ['lead', 'low']]) {
-        const effective = resolvePreferences({ version: 1, files: { 'fixture.abc': {
+        const choices = {
             display: { selectedVoiceIds: selected }, playback: { selectedVoiceIds: selected }
-        } } }, 'fixture.abc');
+        };
+        const effective = resolvePreferences({ version: 1, files: { 'fixture.abc': choices } }, 'fixture.abc');
         const original = sourceModel(source);
         const selections = inventories(original).map(tune => ({
             display: resolveVoiceFilter(effective.display, tune.voices),
             playback: resolveVoiceFilter(effective.playback, tune.voices)
         }));
-        const updated = createPlan(source, effective, original, selections, initial.audio);
+        const updated = createPlan(source, effective, original, selections, choices, initial.audio);
         assert.equal(updated.audio, initial.audio);
         assert.deepEqual(updated.inventories[0].voices.map(voice => voice.id), ['lead', 'low']);
         const rendered = render(updated);
@@ -425,7 +537,7 @@ test('live song transposition retains canonical audio but refreshes keys, harmon
                 notation: { instrumentKey: 'Bb' } };
             const effective = resolvePreferences({ version: 1, files: { 'fixture.abc': choices } }, 'fixture.abc');
             const fresh = planFor(choices, source);
-            const updated = createPlan(source, effective, sourceModel(source), fresh.selections, initial.audio);
+            const updated = createPlan(source, effective, sourceModel(source), fresh.selections, choices, initial.audio);
             assert.equal(updated.audio, initial.audio);
             assert.equal(updated.playbackTransposition, shift - base);
             assert.equal(updated.inventories[0].key, fresh.inventories[0].key);
@@ -486,6 +598,17 @@ test('overlay branches follow parent voice playback and map back to canonical sy
         }
         assert.deepEqual(scheduled(plan), baseline.map(event => ({ ...event, midi: event.midi + 2 })));
     }
+});
+test('hidden two-branch overlays do not append a filler measure to the visible voice', () => {
+    const source = 'X:1\nT:Hidden overlay duration\nM:2/4\nL:1/4\nV:lead\nV:low clef=bass\nK:C\n[V:lead] C D |]\n[V:low] C, D, & E, F, |]\n';
+    const plan = planFor({ display: { selectedVoiceIds: ['lead'] } }, source);
+    const rendered = render(plan);
+    const lead = rendered.models[0].find(voice => voice.id === 'lead');
+    assert.equal(lead.time, plan.audio.tunes[0][1].find(voice => voice.id === 'lead').time);
+    for (let symbol = lead.sym; symbol; symbol = symbol.next) {
+        assert.notEqual(symbol.type, context.abc2svg.C.MREST, 'hidden overlays must not create a filler measure');
+    }
+    assert.equal(rendered.musicSystems, 1);
 });
 test('chords authored only in an overlay can be projected and muted with its parent', () => {
     const source = '%%MIDI gchordon\nX:1\nT:Overlay harmony fixture\nM:2/4\nL:1/4\nV:lead\nV:low\nK:C\n[V:lead] C D | E F |]\n[V:low] C, D, & \"C/G\" E, F, | G, A, & \"G7\" B, C |]\n';

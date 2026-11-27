@@ -99,16 +99,16 @@
 			}
 		],
 		"webviewResources": [
-			"lib/**",
 			"out/lib/**",
 			"out/webview/**"
 		]
 	},
 	"scripts": {
-		"vscode:prepublish": "npm run clean && npm run build",
+		"vscode:prepublish": "npm run clean && npm test",
 		"clean": "rm -rf out",
 		"build": "tsc -p ./ && tsc -p tsconfig.webview.json && npm run copy-assets",
 		"copy-assets": "node scripts/copy-assets.mjs",
+		"update:abc2svg": "node scripts/update-abc2svg.mjs && npm test",
 		"lint": "eslint src --ext ts",
 		"watch": "tsc -watch -p ./",
 		"pretest": "npm run build && npm run lint",

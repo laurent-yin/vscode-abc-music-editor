@@ -9,7 +9,7 @@ import { layoutGridRows } from 'abctools/chord-grid';
 
 const context = vm.createContext({ console });
 for (const filename of ['abc2svg-1.js', 'snd-1.js', 'MIDI-1.js', 'fit2box-1.js']) {
-    vm.runInContext(fs.readFileSync(new URL(`../lib/${filename}`, import.meta.url), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(new URL(`../out/lib/${filename}`, import.meta.url), 'utf8'), context);
 }
 globalThis.abc2svg = context.abc2svg;
 const fixture = 'X:1\nT:Grid\nC:Composer\nM:2/4\nL:1/4\nV:lead name="Lead"\nV:low name="Bass"\nK:C\n[V:lead] "C/G" C D | "C/G" E F |\n"F" G A | "G7" B c |]\n[V:low] "Dm" C, D, | "Dm" E, F, |\n"Bb" G, A, | "A7" B, C |]\n';
@@ -22,7 +22,7 @@ function planFor(file = {}, defaults = {}, source = fixture, retainedAudio) {
         display: resolveVoiceFilter(effective.display, tune.voices),
         playback: resolveVoiceFilter(effective.playback, tune.voices)
     }));
-    return createPlan(source, effective, original, selections, retainedAudio);
+    return createPlan(source, effective, original, selections, choices, retainedAudio);
 }
 const chords = grid => grid.measures.map(measure => measure.chords.map(chord => chord.text));
 

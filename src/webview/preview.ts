@@ -1,5 +1,5 @@
 import { PersonalControls } from './preferences.js';
-import { sourceModel, inventories, filterSelections, createPlan, originalPlan, playbackVoices, renderModel } from './renderer.js';
+import { sourceModel, inventories, filterSelections, resolveAuthoredSelections, createPlan, originalPlan, playbackVoices, renderModel, prepareAbcContent } from './renderer.js';
 import { canRetainPlayback, installVoiceMixer, VoiceMixer } from './playback.js';
 import type { PreviewPlan, MusicVoice, MusicSymbol, MusicFont, Model } from './renderer.js';
 import type { RenderMessage } from '../shared/protocol.js';
@@ -49,6 +49,9 @@ interface ABC2SVG {
 }
 
 interface AbcInstance extends Pick<Model, 'get_font' | 'set_font' | 'strwh' | 'gch_build'> {
+    get_font(name: string): MusicFont & { class?: string };
+    tunhd(): void;
+    info(): Record<string, string>;
     gch_tr1(text: string, interval: number): string;
     use_font(font: MusicFont): void;
     /**
@@ -241,7 +244,7 @@ abc2svg.loadjs = function(fn: string, relay?: (event?: any) => void, onerror?: (
     if (fn.startsWith('http://') || fn.startsWith('https://')) {
         script.src = fn;
     } else {
-        script.src = `${(window as any).baseUri}/lib/${fn}`;
+        script.src = `${(window as any).baseUri}/out/lib/${fn}`;
     }
     script.type = 'text/javascript';
     script.onload = (event) => {
@@ -292,24 +295,25 @@ function stopForChange(): void {
 
 async function renderPersonalPreview(message: RenderMessage): Promise<void> {
     const generation = ++renderGeneration;
-    const retainedAudio = canRetainPlayback(currentMessage, message, previewPlan) ? playbackModel : undefined;
-    const redraw = !retainedAudio
-        || JSON.stringify(currentMessage?.preferences.display) !== JSON.stringify(message.preferences.display)
-        || JSON.stringify(currentMessage?.preferences.notation) !== JSON.stringify(message.preferences.notation)
-        || currentMessage?.preferences.transposition.semitones !== message.preferences.transposition.semitones
-        || currentMessage?.preferences.chordSourceVoiceId !== message.preferences.chordSourceVoiceId
-        || JSON.stringify(currentMessage?.preferences.chordGrid) !== JSON.stringify(message.preferences.chordGrid);
-    if (!retainedAudio) {
-        stopForChange();
-        playbackModel = undefined;
-        previewPlan = undefined;
-    }
     const div = document.getElementById('sheet')!;
-    if (redraw) div.replaceChildren();
     const status = document.getElementById('preview-status')!;
     status.hidden = true;
     status.replaceChildren();
     try {
+        message = { ...message, content: prepareAbcContent(message.content) };
+        const retainedAudio = canRetainPlayback(currentMessage, message, previewPlan) ? playbackModel : undefined;
+        const redraw = !retainedAudio
+            || JSON.stringify(currentMessage?.preferences.display) !== JSON.stringify(message.preferences.display)
+            || JSON.stringify(currentMessage?.preferences.notation) !== JSON.stringify(message.preferences.notation)
+            || currentMessage?.preferences.transposition.semitones !== message.preferences.transposition.semitones
+            || currentMessage?.preferences.chordSourceVoiceId !== message.preferences.chordSourceVoiceId
+            || JSON.stringify(currentMessage?.preferences.chordGrid) !== JSON.stringify(message.preferences.chordGrid);
+        if (!retainedAudio) {
+            stopForChange();
+            playbackModel = undefined;
+            previewPlan = undefined;
+        }
+        if (redraw) div.replaceChildren();
         await new Promise<void>((resolve, reject) => {
             if (abc2svg.modules.load(message.content, resolve, error => reject(new Error(String(error))))) resolve();
         });
@@ -326,9 +330,11 @@ async function renderPersonalPreview(message: RenderMessage): Promise<void> {
             })),
             notices: []
         });
-        const selections = await filterSelections(message.preferences, inventory.map(tune => tune.voices));
+        const selections = resolveAuthoredSelections(message.content, message.fileChoices, original,
+            await filterSelections(message.preferences, inventory.map(tune => tune.voices)));
         if (generation !== renderGeneration) return;
-        const defaults = await filterSelections(message.defaultChoices, inventory.map(tune => tune.voices));
+        const defaults = resolveAuthoredSelections(message.content, {}, original,
+            await filterSelections(message.defaultChoices, inventory.map(tune => tune.voices)));
         if (generation !== renderGeneration) return;
         // Resolve legacy regex filters in the worker before refreshing portable IDs.
         const fileChoices = structuredClone(message.fileChoices);
@@ -345,7 +351,7 @@ async function renderPersonalPreview(message: RenderMessage): Promise<void> {
             return;
         }
         personalControls.render(message, { inventories: inventory, selections, notices: [] });
-        const plan = createPlan(message.content, message.preferences, original, selections, retainedAudio);
+        const plan = createPlan(message.content, message.preferences, original, selections, message.fileChoices, retainedAudio);
         if (redraw && plan.needsChordFont) {
             await loadChordGridFont();
             if (generation !== renderGeneration) return;
@@ -430,6 +436,7 @@ function renderAbcContent(abcContent: string, recoveryDiagnostics?: string[], pr
         div.innerHTML = '';
         abc_images = ''; // Reset accumulated SVG content
         const insertedGrids = new Set<number>();
+        const headings: { X: string; T: string }[] = [];
 
         if (abc2svg) {            
             // Configure the user object with callbacks that abc2svg will use during rendering
@@ -560,6 +567,16 @@ function renderAbcContent(abcContent: string, recoveryDiagnostics?: string[], pr
                         highlightGridNote(play.noteToResumeTo);
                     }));
                 });
+                headings.forEach((info, headingIndex) => {
+                    const model = recoveryDiagnostics ? abc : playbackModel;
+                    const index = model?.tunes.findIndex(tune => tune[2].X === info.X && tune[2].T === info.T) ?? -1;
+                    if (index < 0) throw new Error('Cannot associate a tune title with its playback model.');
+                    for (const title of div.querySelectorAll(`.playback-heading-${headingIndex}`)) setupTuneTitle(title, index);
+                });
+                for (const host of div.querySelectorAll<HTMLElement>('[data-grid-index]')) {
+                    const title = host.querySelector('h2');
+                    if (title) setupTuneTitle(title, Number(host.dataset.gridIndex));
+                }
                 if (gridOnly) disposeGrids.push(fitChordGridPage(div, () => {
                     selectionManager.update();
                     highlightGridNote(play.noteToResumeTo);
@@ -581,6 +598,28 @@ function renderAbcContent(abcContent: string, recoveryDiagnostics?: string[], pr
             
             // Create a new ABC instance with our user callbacks
             abc = new abc2svg.Abc(user);
+            const interactiveHeading = (heading: AbcInstance['tunhd']): AbcInstance['tunhd'] => () => {
+                const info = abc.info();
+                let index = headings.findIndex(item => item.X === info.X && item.T === info.T);
+                if (index < 0) index = headings.push({ X: info.X, T: info.T }) - 1;
+                const fonts = [...new Set([abc.get_font('title'), abc.get_font('subtitle')])];
+                const classes = fonts.map(font => font.class);
+                for (const font of fonts) font.class = `${font.class ?? ''} playback-heading-${index}`.trim();
+                try {
+                    heading.call(abc);
+                } finally {
+                    fonts.forEach((font, index) => {
+                        if (classes[index] === undefined) delete font.class;
+                        else font.class = classes[index];
+                    });
+                }
+            };
+            let heading = interactiveHeading(abc.tunhd);
+            // abc2svg installs custom title-format hooks lazily during parsing.
+            Object.defineProperty(abc, 'tunhd', {
+                get: () => heading,
+                set: (renderHeading: AbcInstance['tunhd']) => { heading = interactiveHeading(renderHeading); }
+            });
             
             // Modules were awaited by renderPersonalPreview before model creation.
             renderAbc(abcContent, div);
@@ -588,6 +627,32 @@ function renderAbcContent(abcContent: string, recoveryDiagnostics?: string[], pr
 }
 
 vscode.postMessage({ command: 'ready' });
+
+function setupTuneTitle(title: Element, index: number): void {
+    title.classList.add('playback-title');
+    title.setAttribute('data-playback-tune', String(index));
+    title.setAttribute('role', 'button');
+    title.setAttribute('tabindex', '0');
+    const label = `Select tune for playback: ${title.textContent}`;
+    title.setAttribute('aria-label', label);
+    if (title instanceof HTMLElement) title.title = label;
+}
+
+function selectTuneTitle(event: MouseEvent | KeyboardEvent): void {
+    if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return;
+    const title = event.target instanceof Element ? event.target.closest('[data-playback-tune]') : null;
+    if (!title) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const selector = document.getElementById('playback-tune') as HTMLSelectElement;
+    selx_sav[0] = selx_sav[1] = 0;
+    selector.value = title.getAttribute('data-playback-tune')!;
+    selector.dispatchEvent(new Event('change', { bubbles: true }));
+    selectionManager.clear();
+}
+
+document.getElementById('sheet')!.addEventListener('click', selectTuneTitle);
+document.getElementById('sheet')!.addEventListener('keydown', selectTuneTitle);
 
 /**
  * Add necessary SVG overlay elements for selection

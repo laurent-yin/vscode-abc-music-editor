@@ -34,7 +34,9 @@ are blue rather than black in Visual Studio Light.
 Comments, quoted text and literal blocks keep their ordinary highlighting.
 
 The preview and playback use abctools to expand templates before rendering;
-the source file is never rewritten. Inline calls become inline ABC instructions
+this also applies to direct renderer inputs and the local browser harness.
+Unused definitions are removed without applying their MIDI or layout commands.
+The source file is never rewritten. Inline calls become inline ABC instructions
 without introducing musical line breaks. Dedicated-line calls preserve their
 multiline content. Only inline-compatible content may be called within music.
 
@@ -61,6 +63,16 @@ clarity. A tune's only unnamed voice is labelled **Main voice** in both menus;
 its original ID is unchanged. **Chords** is a checkbox in both menus: chord labels for Display,
 generated accompaniment for Playback. Each change saves a file preference;
 unchecking every voice really hides or mutes every voice.
+
+By default, Display and Playback start from the ABC's authored `%%score` or
+`%%staves` selection, including inherited and per-tune selectors. Global filters
+can only remove voices from that selection, never reveal omitted voices.
+All declared voices remain available in both menus, so an explicit file
+selection can reveal or play omitted voices, overriding global filters.
+File choices are saved independently for Display and Playback and restored on
+reopening; resetting file preferences returns to the authored selection with
+global filters applied.
+
 When Display Chords is enabled, chord labels prefer a selected staff whose
 authored chord position is visible, preserving above/below placement. If only
 chord-hidden staves are selected, the preview shows the chords above a selected
@@ -167,7 +179,12 @@ In the gear panel, set **By default, hide voices matching** for Display and
 with `;`, for example `*bass*; *counterpoint*`. A match against any pattern
 excludes that voice. Wildcards match the entire voice ID or name ignoring
 case: `*bass*` matches names containing "bass", and `?` matches one character.
-Blank entries are ignored; a blank field displays/plays every voice.
+Blank entries are ignored; a blank field follows the ABC's `%%score`/`%%staves`
+selection for both display and playback (all voices when no selector is present).
+Nonempty default filters only remove voices from that selection; only explicit
+file selections can reveal voices omitted by the ABC. Patterns do not match
+clefs: `bass` matches a voice ID/name "bass", not a voice called "low" with
+`clef=bass`.
 Defaults have separate **Display chords** and **Play chords** checkboxes.
 Saving defaults preserves existing file overrides and song transposition.
 
@@ -221,7 +238,12 @@ Source edits and changing the Play tune selection still stop
 playback; press Play to restart. Selection playback uses the complete audio model
 even when some voices are hidden, and its range survives display changes.
 Multi-tune files have a Play tune selector; saved voice filters and song shifts
-are file-wide. Live mixing is implemented by the extension; bundled abc2svg
+are file-wide. Click a tune's title in the score or chord grid to select it for
+playback, then press Play. Titles also support Enter or Space when focused.
+This includes titles arranged by an inherited `%%titleformat` directive.
+Selecting a title stops current playback and clears any passage selection, so
+Play starts the chosen tune from its beginning; it does not start automatically.
+Live mixing is implemented by the extension; bundled abc2svg
 files are unchanged.
 
 Preferences are app-managed outside your music repository by default, separately
@@ -316,7 +338,7 @@ directives after the initial `K:`, legacy braced `%%staves` groups of more than
 two voices are rejected explicitly. Voice overlays (`&` simultaneous branches)
 remain part of their authored parent voice: they share its display/playback
 selection and instrument notation, without separate checkboxes.
-The bundled abc2svg parser includes a local correction for first-measure
+The bundled abc2svg parser includes an upstream correction for first-measure
 overlay timing in hidden voices, preventing spurious duration errors and
 extra trailing rests when a multi-branch overlay's parent is deselected.
 Conflicting simultaneous harmonies, or hidden chords with no available event
