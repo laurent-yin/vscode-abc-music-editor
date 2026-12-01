@@ -4,6 +4,7 @@ out/test/**
 src/**
 lib/**
 patches/**
+docs/chordkit-fr.md
 .gitignore
 vsc-extension-quickstart.md
 **/tsconfig.json

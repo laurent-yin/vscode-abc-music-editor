@@ -23,6 +23,8 @@ Clear, colorful highlighting for ABC notation.
 ### ▶️ Play Your Tunes
 
 Listen with live tempo and voice controls, and subtle measure tracking.
+In files containing several tunes, click a score or chord-grid title to choose
+the tune for playback, then press Play.
 
 ![Playback controls](resources/readme/playback.png)
 
@@ -35,6 +37,8 @@ Click and drag across notes or measures to play just that passage.
 ### Chord Grids
 
 Switch to a compact chord-only view with optional repeated-measure symbols.
+On sheet music, default chord labels use compact typography and local spacing
+above or below the staff.
 
 ![Chord grid](resources/readme/chordgrid.png)
 

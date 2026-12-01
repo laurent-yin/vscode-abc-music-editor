@@ -10,7 +10,7 @@ export interface MusicNote { midi?: number; noplay?: boolean | number; pit: numb
 export interface MusicFont { name: string; size: number; weight?: number | string; style?: string; fid?: number; used?: boolean | number }
 export interface Chord { type: string; text: string | EngravedChordText; font: MusicFont; otext?: string; x?: number; [key: string]: unknown }
 export interface MusicSymbol {
-    type: number; v: number; time: number; dur?: number; istart?: number; iend?: number;
+    type: number; v: number; st: number; time: number; dur?: number; istart?: number; iend?: number;
     tempo?: number; tempo_str1?: string; tempo_str2?: string;
     next?: MusicSymbol; ts_next?: MusicSymbol; extra?: MusicSymbol;
     p_v: MusicVoice; notes?: MusicNote[]; a_gch?: Chord[]; pos?: { gch?: number };
@@ -35,6 +35,9 @@ export interface Model {
     set_font(font: MusicFont): void;
     strwh(text: string): [number, number];
     gch_build(symbol: MusicSymbol): void;
+    draw_gchord(index: number, symbol: MusicSymbol, x: number, y: number): void;
+    get_staff_tb(): { topbar: number; botbar: number }[];
+    y_get(staff: number, above: boolean, x: number, width: number): number;
 }
 declare const abc2svg: {
     Abc: new (user: ModelUser) => Model;

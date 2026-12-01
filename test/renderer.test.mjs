@@ -22,7 +22,7 @@ function planFor(choices = {}, source = fixture, defaults = {}) {
     }));
     return createPlan(source, effective, original, selections, choices);
 }
-function render(plan) {
+function render(plan, setup = () => {}) {
     let svg = '';
     const models = [];
     const model = new context.abc2svg.Abc({
@@ -37,6 +37,7 @@ function render(plan) {
             if (type === 'note') model.out_svg('<g data-music="true"></g>');
         }
     });
+    setup(model);
     renderModel(model, 'fixture', plan.content);
     const labels = [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/g)]
         .map(match => match[1].replace(/<[^>]+>/g, ''));
@@ -397,6 +398,26 @@ test('default score chords share grid typography without changing canonical harm
     assert.ok(mixed.labels.includes('Bm7(♭5)/F♯'));
     assert.match(mixed.svg, /<text class="[^"]+"[^>]*>Dm7<\/text>/,
         'inline custom fonts disable the default typography only from that point onward');
+});
+test('default chords use local clearance above and below instead of expanding a whole staff to one baseline', () => {
+    for (const fitting of ['', '%%fit2box * *\n']) for (const position of ['above', 'below']) {
+        const source = `${fitting}X:1\nT:Local chord clearance\nM:2/4\nL:1/4\nV:lead pos="gch ${position}"\nK:C\n"C"g'' "F"C,, |]\n`;
+        const positions = [];
+        const plan = planFor({}, source);
+        const result = render(plan, model => {
+            const draw = model.draw_gchord;
+            model.draw_gchord = function(index, symbol, x, y) {
+                positions.push({ pitch: symbol.notes[0].pit, y });
+                draw.call(this, index, symbol, x, y);
+            };
+        });
+        const [high, low] = positions.slice(-2);
+        assert.ok(high.pitch > low.pitch);
+        assert.ok(high.y > low.y + 12, `${position} ${fitting}: an unrelated high/low note must not move every chord: ${JSON.stringify(positions)}`);
+        assert.equal(result.musicSystems, 1, 'fitting preserves the source system');
+        assert.deepEqual(scheduled(plan), scheduled(planFor({ display: { chords: false } }, source)),
+            'compact chord placement does not change note or accompaniment timing');
+    }
 });
 test('display chord checkbox hides chord labels without changing canonical harmony or audio', () => {
     const plan = planFor({ display: { selectedVoiceIds: ['low'], chords: false } }, '%%MIDI gchordon\n' + fixture);

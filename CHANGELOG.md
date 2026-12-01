@@ -6,8 +6,12 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+## [0.4.15] - 2026-12-01
+
 ### Added
 
+- Select a tune for playback by clicking its title in the score or chord grid,
+  including custom title formats. Titles also support keyboard activation.
 - Byte-for-byte compilation parity tests against the installed abctools CLI for
   preview messages, browser-harness messages and direct template preprocessing.
   Cover inherited configurations, templates, LF/CRLF, unsaved input and matching
@@ -16,6 +20,12 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
   on GitHub pushes and pull requests.
 - Gate normal VSCE packaging and publication on the complete `npm test` suite,
   including compilation parity.
+
+### Changed
+
+- Default score chords keep a compact 12-unit root size and use local clearance
+  above or below the staff instead of a shared staff-wide baseline. Preserve
+  collision spacing, page fitting and explicitly authored chord fonts.
 
 ### Fixed
 

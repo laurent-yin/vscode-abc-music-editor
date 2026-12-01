@@ -36,12 +36,26 @@ export function useScoreChordFont(model: Model, font: MusicFont): void {
     font.name = chordFont;
     font.weight = chordFontWeight;
     font.style = chordFontStyle;
+    font.size = 12;
     let fonts = styledFonts.get(model);
     if (!fonts) {
         fonts = new WeakSet();
         const scoreFonts = fonts;
         styledFonts.set(model, fonts);
         const build = model.gch_build;
+        const draw = model.draw_gchord;
+        model.draw_gchord = (index, symbol, x, y) => {
+            const chord = symbol.a_gch?.[index];
+            if (chord?.type === 'g' && scoreFonts.has(chord.font)) {
+                const staff = model.get_staff_tb()[symbol.st];
+                const width = typeof chord.text === 'string' ? model.strwh(chord.text)[0] : chord.text.wh[0];
+                // Use the local clearance, not the highest chord baseline across the staff.
+                y = y >= 0
+                    ? Math.max(staff.topbar + 4, model.y_get(symbol.st, true, x, width))
+                    : Math.min(staff.botbar - 3, model.y_get(symbol.st, false, x, width) - 2);
+            }
+            draw.call(model, index, symbol, x, y);
+        };
         const context = typeof document === 'undefined' ? undefined : document.createElement('canvas').getContext('2d');
         if (context === null) throw new Error('Cannot measure score chords: canvas context is unavailable.');
         model.gch_build = symbol => {

@@ -48,7 +48,7 @@ interface ABC2SVG {
     play_next: Parameters<typeof installVoiceMixer>[0]['play_next'];
 }
 
-interface AbcInstance extends Pick<Model, 'get_font' | 'set_font' | 'strwh' | 'gch_build'> {
+interface AbcInstance extends Pick<Model, 'get_font' | 'set_font' | 'strwh' | 'gch_build' | 'draw_gchord' | 'get_staff_tb' | 'y_get'> {
     get_font(name: string): MusicFont & { class?: string };
     tunhd(): void;
     info(): Record<string, string>;

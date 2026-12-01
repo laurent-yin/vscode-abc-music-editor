@@ -82,6 +82,11 @@ Custom `%%gchordfont` settings, including mid-tune changes, are preserved when
 chords move from a hidden voice to a displayed staff.
 Without an explicit `%%gchordfont`, score chords use the same bundled FreeSerif Bold
 as chord grids: extensions are raised at 75% size and slash basses sit lower.
+Score labels retain a 12-unit root size and use the clearance available at
+each chord, rather than a shared baseline above the highest note of the staff
+(or below its lowest note). Collision spacing and page fitting remain active:
+chords can still require smaller notes, but do not reserve unnecessary room
+across the whole system. Chord grids retain their own larger typography.
 An explicit `%%gchordfont` keeps the authored font and ordinary abc2svg styling,
 including inline font changes. This affects chord labels only, not lyrics,
 titles, notes or playback; the ABC source is never rewritten.
