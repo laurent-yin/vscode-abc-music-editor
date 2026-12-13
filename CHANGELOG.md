@@ -6,6 +6,22 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+## [0.4.16] - 2026-12-13
+
+### Changed
+
+- Update abc2svg to upstream revision `c08b9dd671` (2026-12-11), adding playback
+  dynamics and chord accompaniment note envelopes, plus playback and SF2 fixes.
+
+### Fixed
+
+- Fix an abc2svg crash when `Q:` appears in a secondary voice without a symbol
+  at the corresponding time in the top voice.
+- Fix abc2svg playback freezing on repeats when notes have shifted playback times.
+- Refine SF2 note envelopes, including release timing and notes ending during decay.
+- Preserve the updated abc2svg scheduler's note velocities through live WebAudio
+  and MIDI voice mixing, including queued notes and resumed MIDI notes.
+
 ## [0.4.15] - 2026-12-01
 
 ### Added

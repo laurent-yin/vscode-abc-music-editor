@@ -107,13 +107,13 @@ test('live WebAudio gates mute/unmute sustained and already scheduled notes with
     const mixer = new VoiceMixer();
     mixer.update(new Map([[lead, true], [low, false]]));
     const events = [];
-    const { playback, gates } = audioPlayback(mixer, (po, symbol, key, time, duration) => {
-        events.push({ gate: po.gain, symbol, key, time, duration });
+    const { playback, gates } = audioPlayback(mixer, (po, symbol, key, time, duration, volume) => {
+        events.push({ gate: po.gain, symbol, key, time, duration, volume });
     });
     const master = playback.gain;
     const engine = { play_next(po) {
-        for (const [voice, time, duration] of [[lead, 10, 4], [low, 10, 4], [low, 12, 1]]) {
-            po.note_run(po, { p_v: voice, notes: [{ noplay: true }] }, 60, time, duration);
+        for (const [voice, time, duration, volume] of [[lead, 10, 4, 36], [low, 10, 4, 96], [low, 12, 1, 0]]) {
+            po.note_run(po, { p_v: voice, notes: [{ noplay: true }] }, 60, time, duration, volume);
         }
     } };
     installVoiceMixer(engine);
@@ -128,6 +128,7 @@ test('live WebAudio gates mute/unmute sustained and already scheduled notes with
     assert.deepEqual(gates.map(gate => gate.gain.value), [0, 1]);
     assert.equal(events[1].gate.gain.value, 1, 'both sustained and future notes use the live gate');
     assert.deepEqual(events.map(event => [event.time, event.duration]), [[10, 4], [10, 4], [12, 1]]);
+    assert.deepEqual(events.map(event => event.volume), [36, 96, 0]);
     assert.ok(events.every(event => event.symbol.notes[0].noplay), 'authored note flags are untouched');
     assert.deepEqual(gates[0].gain.lastUpdate, { time: 10, smoothing: 0.005 });
     const wrapped = playback.note_run;
@@ -187,16 +188,16 @@ test('MIDI gates cancel pending onsets, silence sustained notes and rejoin at th
     const playback = {
         conf: { voiceMixer: mixer }, v_c: [2], c_i: [0, 0, 10],
         op: { send(bytes) { stops.push(bytes); } }, onend() {},
-        note_run(po, _symbol, _key, time, duration) { events.push({ channel: po.v_c[0], time, duration }); }
+        note_run(po, _symbol, _key, time, duration, volume) { events.push({ channel: po.v_c[0], time, duration, volume }); }
     };
     mixer.attach(playback);
     mixer.update(new Map([[voice, true]]));
-    playback.note_run(playback, { p_v: voice, v: 0 }, 60, 1, 4);
-    playback.note_run(playback, { p_v: voice, v: 0 }, 62, 3, 4);
+    playback.note_run(playback, { p_v: voice, v: 0 }, 60, 1, 4, 42);
+    playback.note_run(playback, { p_v: voice, v: 0 }, 62, 3, 4, 106);
     playback.v_c[0] = 4;
     assert.equal(events.length, 0);
     advance(1);
-    assert.deepEqual(events, [{ channel: 2, time: 1, duration: 4 }]);
+    assert.deepEqual(events, [{ channel: 2, time: 1, duration: 4, volume: 42 }]);
     advance(2);
     mixer.update(new Map([[voice, false]]));
     assert.deepEqual(stops, [[0x82, 60, 0]]);
@@ -204,7 +205,10 @@ test('MIDI gates cancel pending onsets, silence sustained notes and rejoin at th
     assert.equal(events.length, 1, 'the queued note stays muted at its onset');
     advance(4);
     mixer.update(new Map([[voice, true]]));
-    assert.deepEqual(events.slice(1), [{ channel: 2, time: 4, duration: 1 }, { channel: 2, time: 4, duration: 3 }]);
+    assert.deepEqual(events.slice(1), [
+        { channel: 2, time: 4, duration: 1, volume: 42 },
+        { channel: 2, time: 4, duration: 3, volume: 106 }
+    ]);
     mixer.clear();
     assert.equal(timers.size, 0);
     assert.deepEqual(stops.slice(1), [[0x82, 60, 0], [0x82, 62, 0]]);

@@ -710,11 +710,11 @@ function scheduled(plan, chords = true, live = false, speed = 1) {
             ac: { createGain: () => ({ gain: { value: 1 }, connect() {}, disconnect() {} }) },
             gain: {}
         } : {}),
-        get_time: () => 0, v_c: [], c_i: [],
+        get_time: () => 0, v_c: [], c_i: [], v_vol: [],
         midi_ctrl() {}, midi_prog() {}, onnote, onend,
-        note_run(_po, symbol, midi, time, duration) {
+        note_run(_po, symbol, midi, time, duration, volume) {
             if (live && !_po.gain.gain.value) return;
-            events.push({ id: symbol.p_v.id, midi, time, duration });
+            events.push({ id: symbol.p_v.id, midi, time, duration, volume });
         }
     };
     context.abc2svg.play_next(po);
@@ -747,6 +747,13 @@ test('extension live routing preserves the real scheduler timeline, overlays, gr
         assert.deepEqual(actual, expected);
         for (const voice of plan.audio.tunes[0][1]) assert.ok(notes(voice).every(note => !note.noplay));
     }
+});
+test('live routing preserves authored dynamics on notes and grace notes', () => {
+    const source = 'X:1\nT:Dynamics\nM:2/4\nL:1/4\nK:C\n!p! C D | !f! {G}E F |]\n';
+    const baseline = scheduled(planFor({}, source));
+    assert.ok(baseline.every(event => Number.isFinite(event.volume) && event.volume > 0 && event.volume <= 127));
+    assert.ok(new Set(baseline.map(event => event.volume)).size > 1, 'authored dynamics must change velocity');
+    assert.deepEqual(scheduled(planFor({}, source), true, true), baseline);
 });
 test('live speed API scales all authored tempo changes and never changes pitch', () => {
     const source = fixture.replace('K:C', 'Q:1/4=120\nK:C').replace('C D | E F', 'C D | [Q:1/4=90] E F');

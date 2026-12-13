@@ -10,7 +10,7 @@ interface Playback {
     c_i: number[];
     stop?: boolean;
     onend(repv?: number): void;
-    note_run(playback: Playback, symbol: MusicSymbol, key: number, time: number, duration: number): void;
+    note_run(playback: Playback, symbol: MusicSymbol, key: number, time: number, duration: number, volume: number): void;
 }
 interface Scheduler { play_next(playback: Playback): void }
 interface MidiNote {
@@ -114,7 +114,7 @@ export class VoiceMixer {
             // Keep WebAudio release tails connected until the next play/stop.
             onend(repv);
         };
-        playback.note_run = (output, symbol, key, time, duration) => {
+        playback.note_run = (output, symbol, key, time, duration, volume) => {
             const destination = output.gain;
             const pitched = output.v_c[symbol.v] !== 9
                 && !symbol.p_v.key?.k_drum && !['_drum', '_beats'].includes(symbol.p_v.id);
@@ -138,7 +138,7 @@ export class VoiceMixer {
                     return source;
                 };
                 try {
-                    noteRun(output, symbol, key, time, duration);
+                    noteRun(output, symbol, key, time, duration, volume);
                     if (pitched) for (const source of sources) {
                         if (!source.buffer) continue;
                         const note = { source, detune: source.detune.value };
@@ -166,7 +166,7 @@ export class VoiceMixer {
                             console.warn(`MIDI pitch ${note.key} is outside the playable range (0-127).`);
                             return false;
                         }
-                        noteRun(snapshot, symbol, note.key, start, length);
+                        noteRun(snapshot, symbol, note.key, start, length, volume);
                         return true;
                     },
                     stop: () => port.send([0x80 + channel, note.key | 0, 0])
