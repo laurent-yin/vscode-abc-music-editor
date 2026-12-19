@@ -6,6 +6,22 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## [Unreleased]
 
+## [0.4.17] - 2026-12-19
+
+### Changed
+
+- Update abc2svg to upstream revision `d58c6209b0` (2026-12-18), adding the
+  `%%pickup` playback command and fixing lost
+  `P:` part labels, transposition with different clefs on the same staff,
+  chord accompaniment on/off handling and playback of advanced notes.
+
+### Fixed
+
+- Wait for the audio engine's parser hooks before analyzing ABC, so `%%chordkit`
+  and `%%chord` accompaniment plays on the first preview without needing an
+  unrelated `%%MIDI program` directive. Report audio-engine loading failures
+  instead of silently ignoring playback directives.
+
 ## [0.4.16] - 2026-12-13
 
 ### Changed

@@ -5,6 +5,7 @@ src/**
 lib/**
 patches/**
 docs/chordkit-fr.md
+docs/agent-preview-tool-plan.md
 .gitignore
 vsc-extension-quickstart.md
 **/tsconfig.json

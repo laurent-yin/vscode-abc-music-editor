@@ -20,6 +20,83 @@ try {
         executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
         args: ['--no-sandbox']
     });
+    const initialFixture = await (await fetch(`${url}/message`)).json();
+    const startupFixture = 'X:1\nT:Chord playback startup\nM:2/4\nL:1/4\n'
+        + '%%chordkit instr=24\n%%chord 1 c\nV:lead\nK:C\n"C" C D | "F" E F |]\n';
+    const startupResponse = await fetch(`${url}/fixture`, {
+        method: 'POST', body: JSON.stringify({ content: startupFixture })
+    });
+    assert.equal(startupResponse.ok, true, await startupResponse.text());
+    const startupPage = await browser.newPage();
+    const startupErrors = [];
+    startupPage.on('pageerror', error => startupErrors.push(error.message));
+    let releaseSound;
+    const soundGate = new Promise(resolve => { releaseSound = resolve; });
+    try {
+        await startupPage.addInitScript(() => {
+            window.addEventListener('message', event => {
+                if (event.data.command === 'render') window.testStartupRenderReceived = true;
+            });
+        });
+        await startupPage.route('**/snd-1.js', async route => {
+            const response = await route.fetch();
+            await soundGate;
+            await route.fulfill({ response, body: await response.text() + `
+                window.testStartupNotes = [];
+                let currentNote;
+                const startSource = AudioBufferSourceNode.prototype.start;
+                AudioBufferSourceNode.prototype.start = function(...args) {
+                    if (currentNote) currentNote.started = true;
+                    return startSource.apply(this, args);
+                };
+                const schedule = abc2svg.play_next;
+                abc2svg.play_next = function(output) {
+                    if (!output.observingStartup) {
+                        output.observingStartup = true;
+                        const noteRun = output.note_run;
+                        output.note_run = function(po, symbol, ...args) {
+                            const note = {
+                                voice: symbol.p_v.id,
+                                instrument: po.c_i[po.v_c[symbol.v]], started: false
+                            };
+                            window.testStartupNotes.push(note);
+                            currentNote = note;
+                            try { return noteRun.call(this, po, symbol, ...args); }
+                            finally { currentNote = undefined; }
+                        };
+                    }
+                    return schedule.call(this, output);
+                };
+            ` });
+        });
+        await startupPage.goto(url, { waitUntil: 'domcontentloaded' });
+        await startupPage.waitForFunction(() => window.testStartupRenderReceived);
+        const renderedBeforeAudio = await startupPage.locator('#display-voices .voice-row').count();
+        releaseSound();
+        await startupPage.waitForFunction(() => window.testStartupNotes && document.querySelectorAll('[data-playback-measure]').length);
+        await startupPage.getByRole('button', { name: 'Play', exact: true }).click();
+        await startupPage.waitForFunction(() => window.testStartupNotes.some(note => note.voice === 'lead' && note.started));
+        assert.ok(await startupPage.evaluate(() => window.testStartupNotes.some(note =>
+            note.voice === '_chord' && note.instrument === 24 && note.started)),
+        'chordkit accompaniment is synthesized on first playback without any MIDI directive, even when snd-1.js loads late');
+        assert.equal(renderedBeforeAudio, 0, 'ABC models are not parsed before the audio directive hooks are ready');
+        await startupPage.locator('#stop-btn').click();
+        await startupPage.unroute('**/snd-1.js');
+        await startupPage.route('**/snd-1.js', route => route.abort());
+        await startupPage.reload();
+        await startupPage.waitForFunction(() => !document.getElementById('preview-status').hidden
+            && document.getElementById('preview-status').className === 'error');
+        assert.match(await startupPage.locator('#preview-status').textContent(), /Could not load the playback engine.*snd-1\.js/);
+        assert.equal(await startupPage.locator('#sheet svg').count(), 0, 'audio initialization failures do not silently render an incomplete playback model');
+        assert.deepEqual(startupErrors, [], 'audio loading failures are handled without unhandled promise rejections');
+    } finally {
+        releaseSound();
+        await startupPage.close();
+    }
+    const restoreResponse = await fetch(`${url}/fixture`, {
+        method: 'POST', body: JSON.stringify({ content: initialFixture.content })
+    });
+    assert.equal(restoreResponse.ok, true, await restoreResponse.text());
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } });
     const errors = [];
     const originalAssetRequests = [];

@@ -258,13 +258,18 @@ abc2svg.loadjs = function(fn: string, relay?: (event?: any) => void, onerror?: (
     document.head.appendChild(script);
 }
 
-// Load snd-1.js for midi playback
-abc2svg.loadjs("snd-1.js", function() {
-    console.log("snd-1.js loaded successfully");
-    installVoiceMixer(abc2svg);
-    play.abcplay = createPlayer();
-    isMidiReady = true;
-});
+let playbackReady: Promise<void> | undefined;
+function ensurePlaybackReady(): Promise<void> {
+    playbackReady ??= new Promise<void>((resolve, reject) => {
+        abc2svg.loadjs("snd-1.js", () => resolve(),
+            () => reject(new Error('Could not load the playback engine (snd-1.js).')));
+    }).then(() => {
+        installVoiceMixer(abc2svg);
+        play.abcplay = createPlayer();
+        isMidiReady = true;
+    });
+    return playbackReady;
+}
 
 abc2svg.abc_end = function() {}	// accept page formatting
 
@@ -314,6 +319,9 @@ async function renderPersonalPreview(message: RenderMessage): Promise<void> {
             previewPlan = undefined;
         }
         if (redraw) div.replaceChildren();
+        // snd-1.js registers the chord/drum parser hooks, not just playback.
+        await ensurePlaybackReady();
+        if (generation !== renderGeneration) return;
         await new Promise<void>((resolve, reject) => {
             if (abc2svg.modules.load(message.content, resolve, error => reject(new Error(String(error))))) resolve();
         });
@@ -385,6 +393,8 @@ async function renderPersonalPreview(message: RenderMessage): Promise<void> {
             console.error('Personal preview failed; retrying original sheet:', error);
             const diagnostics: string[] = [];
             try {
+                await ensurePlaybackReady();
+                if (generation !== renderGeneration) return;
                 tunes = [];
                 syms = [];
                 if (isMidiReady) play.abcplay = createPlayer();

@@ -156,6 +156,10 @@ npm run test:measure-browser
 An existing Chrome executable can instead be selected with
 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`.
 
+The measure-browser suite also delays audio-engine loading to verify first-play
+chord accompaniment without MIDI directives, and checks that loading failures
+produce an explicit error rather than an incomplete playback model.
+
 For a local browser harness running the actual webview scripts with an invented
 tune:
 
