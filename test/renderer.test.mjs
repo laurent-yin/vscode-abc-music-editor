@@ -50,6 +50,22 @@ function notes(voice) {
 }
 const templateTune = 'X:1\nT:Unused template reproduction\nM:2/4\nL:1/16\nQ:1/4=120\n%%MIDI gchordon\nK:C\n"C"CDEF GzAB | c8 |]\n';
 const template = (name, body) => `%%template ${name}\n${body}\n%%endtemplate\n`;
+test('quoted percent signs preserve music and comments', () => {
+    const music = 'X:1\nT:Percent fixture % ignored title\nM:2/4\nL:1/4\nK:C\n';
+    for (const symbol of ['%', '^%', '\\%', '^\\%', '50%', '^a\\"%b']) {
+        const source = `${music}"C"C D | "${symbol}"E F | "G"G A |] % "unterminated comment\n`;
+        const plan = planFor({}, source);
+        const result = render(plan);
+        assert.ok(result.svg.includes('%'), symbol);
+        const tune = plan.audio.tunes[0];
+        assert.equal(notes(tune[1][0]).length, 6, symbol);
+        assert.equal(tune[2].T, 'Percent fixture');
+        assert.doesNotThrow(() => context.ToAudio().add(tune[0], tune[1], tune[3]), symbol);
+    }
+    const escaped = planFor({}, `${music}"^a\\\\"C D | E F |] % ignored\n`);
+    assert.equal(notes(escaped.audio.tunes[0][1][0]).length, 4);
+    assert.throws(() => planFor({}, `${music}"%C D |]\n`), /No end of chord/);
+});
 function templatePlayback(source) {
     const model = sourceModel(source);
     const programs = [];

@@ -127,7 +127,9 @@ space below the toolbar without horizontal or vertical scrollbars or clipping.
 Very long grids therefore use smaller text; source-line groups are preserved.
 Chord labels use bundled FreeSerif Bold (not italic) for readability, with one
 shared page scale rather than separate line-by-line scaling. All roots have
-the same size; qualities and extensions are raised at 75% of that size, while
+the same size; qualities and extensions are raised at 75% of that size, except
+the diminished circle (`°`), which uses the full root size for visibility in
+both scores and grids, while
 slash basses sit slightly lower. For example, `Bm7b5` displays as B with
 `m7(♭5)` raised, and `D/F#` uses a lowered slash and F♯ bass. This is display-only:
 authored chord labels, transposition, repeated-measure comparisons and audio

@@ -96,7 +96,14 @@ upstream implementation also requires review rather than automatic skipping.
 Continue reporting defects upstream; these build-only patches are temporary
 workarounds, not modifications to the upstream checkout.
 
-No temporary patches are currently required. Upstream revision
+The temporary [quoted-percent patch](../patches/abc2svg/quoted-percent.patch)
+preserves ASCII `%` inside quoted chord symbols and annotations on music lines.
+Unquoted `%` still starts a comment, and information-field comment handling is
+unchanged. The renderer regression checks engraving, retained notes, audio
+preparation, escaped quotes and percent signs, and trailing comments.
+This fixes parsing only, not harmonic measure repetition.
+
+Upstream revision
 `2ef8159a5e80c3be65ca8d0388f9494f488cf8c7` fixes first-measure overlay timing,
 replacing the hidden-overlay patch. Two- and three-branch overlay tests continue
 to cover both extra filler rests and false duration errors.

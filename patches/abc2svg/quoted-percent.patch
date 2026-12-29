@@ -1,0 +1,50 @@
+Preserve literal percent signs in quoted music annotations.
+
+Upstream revision: d58c6209b0041aceef8645fa444b5affec0d28f0
+Source: uncomment() and music-line dispatch in abc2svg-1.js.
+Bug: "%" truncates a music line before chord parsing, leaving an unclosed quote.
+Scope: music lines only; information fields retain their comment rules.
+Regression: test/renderer.test.mjs, quoted percent signs preserve music and comments.
+This build-only workaround does not implement harmonic measure repetition.
+
+diff --git a/abc2svg-1.js b/abc2svg-1.js
+--- a/abc2svg-1.js
++++ b/abc2svg-1.js
+@@ -8801,12 +8801,27 @@
+-	function uncomment(src, flag) {
++	function uncomment(src, flag, music) {
+ 		if (!src)
+ 			return src
+ 	    var	i = src.indexOf('%')
++		if (music && i >= 0) {
++		    var quoted = false
++			for (i = 0; i < src.length; i++) {
++				if (src[i] == '\\') {
++					i++
++					continue
++				}
++				if (src[i] == '"')
++					quoted = !quoted
++				else if (src[i] == '%' && !quoted)
++					break
++			}
++			src = src.slice(0, i).replace(/\\%/g, '%')
++		} else {
+ 		if (i == 0)
+ 			return ''
+ 		if (i > 0)
+ 			src = src.replace(/([^\\])%.*/, '$1')
+ 				 .replace(/\\%/g, '%');
++		}
+ 		src = src.replace(/\s+$/, '')
+ 		if (flag && src.indexOf('\\') >= 0)
+ 			return cnv_escape(src, flag)
+@@ -9195,7 +9210,7 @@
+ 			last_info = undefined;
+ 			if (parse.state < 2)
+ 				continue
+-			parse.line.buffer = uncomment(file.slice(bol, eol))
++			parse.line.buffer = uncomment(file.slice(bol, eol), undefined, true)
+ 			if (parse.line.buffer)
+ 				parse_music_line()
+ 			continue

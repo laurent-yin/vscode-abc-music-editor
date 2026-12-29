@@ -6,6 +6,25 @@ import { resolvePreferences, resolveVoiceFilter, refreshFileVoices } from 'abcto
 import { sourceModel, createPlan, inventories } from '../out/webview/renderer.js';
 import { captureGridSnapshot, chordGridFromSnapshot } from '../out/webview/chordGridModel.js';
 import { layoutGridRows } from 'abctools/chord-grid';
+import { chordRuns } from '../out/webview/chordTypography.js';
+
+test('diminished circles use the root size while other extensions keep their raised smaller size', () => {
+    for (const size of [12, 32]) {
+        for (const label of ['F°', 'Bb°7', 'F°/A']) {
+            const runs = chordRuns(label, size);
+            const circle = runs.find(run => run.value === '°');
+            assert.ok(circle, label);
+            assert.equal(circle.size, size);
+            assert.equal(circle.offset, -size * 10 / 32);
+            for (const run of runs.filter(run => run.role === 'suffix' && run !== circle)) {
+                assert.equal(run.size, size * .75);
+                assert.equal(run.offset, circle.offset);
+            }
+        }
+        assert.equal(chordRuns('F7', size).find(run => run.role === 'suffix').size, size * .75);
+        assert.deepEqual(chordRuns('N.C.', size), [{ value: 'N.C.', size, offset: 0, role: 'literal' }]);
+    }
+});
 
 const context = vm.createContext({ console });
 for (const filename of ['abc2svg-1.js', 'snd-1.js', 'MIDI-1.js', 'fit2box-1.js']) {

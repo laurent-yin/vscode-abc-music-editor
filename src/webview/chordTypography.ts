@@ -10,7 +10,9 @@ export function chordRuns(value: string, size = 32, repeat = false): { value: st
     if (!parts) return [{ value, size: repeat ? size * 1.25 : size, offset: 0, role: 'literal' }];
     return [
         { value: parts.root, size, offset: 0, role: 'root' },
-        ...(parts.suffix ? [{ value: parts.suffix, size: size * .75, offset: -size * 10 / 32, role: 'suffix' }] : []),
+        ...parts.suffix.split(/(\u00b0)/u).filter(Boolean).map(value => ({
+            value, size: value === '\u00b0' ? size : size * .75, offset: -size * 10 / 32, role: 'suffix'
+        })),
         ...(parts.bass ? [
             { value: '/', size: size * 26 / 32, offset: size * 3 / 32, role: 'slash' },
             { value: parts.bass, size: size * 26 / 32, offset: size * 7 / 32, role: 'bass' }
